@@ -55,6 +55,16 @@ class Settings(BaseSettings):
     # Phase 3 — Fixer Agent (proposals only; never applies patches)
     fixer_provider: str = "offline"
 
+    # Phase 4 — Verifier Agent (isolated verification only; never touches
+    # original sources). "auto" prefers a container backend (docker/podman)
+    # and fails closed (inconclusive) when no isolation backend is usable.
+    # The workspace backend is NOT an OS sandbox: it only runs when
+    # explicitly selected AND allow_workspace_isolation is true.
+    verifier_backend: str = "auto"  # auto | container | workspace
+    allow_workspace_isolation: bool = False
+    verifier_timeout_seconds: int = 30
+    verifier_max_output_chars: int = 20_000
+
     # CORS — React dev servers (Vite 5173, CRA 3000) plus local FastAPI docs
     cors_origins: list[str] = [
         "http://localhost:3000",

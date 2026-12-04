@@ -136,9 +136,15 @@ Run: `cd backend && pytest -v`.
 - **Persistence/API**: new `patch_proposals` table (FK to incidents + diagnoses). `POST /api/v1/incidents/{id}/patches` (201; 404 unknown incident, 409 no diagnosis yet), `GET /api/v1/incidents/{id}/patch` (latest; distinct 404 messages), `GET /api/v1/patches/{patch_id}`. Every proposal is `status: pending_review` with `application_status: not_applied` and `verification_status: not_verified`. Proposal generation does not change incident/diagnosis state.
 - **Not implemented**: human approval, patch application, sandbox execution, and verification are Phase 4+; nothing in Phase 3 edits, applies, or executes code.
 
+## Phase 4 — Verifier Agent (implemented, isolated verification only)
+
+- **Verifier Agent** (`backend/app/agents/verifier.py`, `verification_backends.py`, `services/patch_applier.py`): takes a Phase 3 patch ID, strictly parses/validates its unified diff (single file, relative confined path matching `affected_file`, well-formed hunks, no creations/deletions), copies only the target file + project `tests/` + test configs into a disposable temp workspace, applies the patch to the copy with context verification, and runs a fixed server-side allowlist (`py_compile`, project `pytest`) with per-command timeouts, output truncation, and a sanitised environment (no secrets). Captures argv/exit code/stdout/stderr/duration per command; workspace is always deleted afterwards.
+- **Isolation honesty**: backends are `container` (Docker/Podman, `--network none`, CPU/memory limits — preferred) and `workspace` (temp copy + subprocess, labelled `workspace_only`, **not** an OS sandbox, only with `SENTINELOPS_ALLOW_WORKSPACE_ISOLATION=true`). On the current Windows machine no container runtime or Windows Sandbox exists, so `auto` fails closed: reports are `inconclusive` and nothing executes unless an operator explicitly enables workspace isolation or provides Docker.
+- **Statuses/API**: `pending`/`running` transient; terminal `passed` (applied + all required checks passed in workspace), `failed` (validation/apply/check failure), `inconclusive` (no diff, missing target, isolation unavailable). New `verifications` table. `POST /api/v1/patches/{id}/verify` (201), `GET /api/v1/patches/{id}/verification`, `GET /api/v1/verifications/{id}`. Original files, incidents, diagnoses, and proposals are never modified by verification.
+- **Not implemented**: human approval, production patch application, and deployment are Phase 5+.
+
 ## Future phases (not implemented)
 
-- **Phase 4:** sandbox verification of proposed patches before any human sees them.
-- **Phase 5/6:** human approval gate and deployment, plus the React frontend in `frontend/`.
+- **Phase 5/6:** human approval gate, production application and deployment, plus the React frontend in `frontend/`.
 
 Phase 1's contracts (incident shape, status lifecycle start, upload API) are designed so those phases extend rather than replace this foundation.

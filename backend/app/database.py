@@ -39,7 +39,7 @@ class Base(DeclarativeBase):
 def init_db() -> None:
     """Create all tables and ensure the upload directory exists."""
     # Import models so they are registered on Base.metadata
-    from app.models import diagnosis, incident, patch  # noqa: F401
+    from app.models import diagnosis, incident, patch, verification  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     settings.upload_path.mkdir(parents=True, exist_ok=True)

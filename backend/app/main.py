@@ -3,6 +3,7 @@
 Phase 1: backend foundation + manual log upload.
 Phase 2: Diagnoser Agent (root-cause diagnosis, no automatic code fixing).
 Phase 3: Fixer Agent (patch proposals for human review; never applied).
+Phase 4: Verifier Agent (isolated patch verification; originals untouched).
 Run with:  uvicorn app.main:app --reload --port 8000
 """
 
@@ -21,6 +22,8 @@ from app.routes.health import router as health_router
 from app.routes.incidents import router as incidents_router
 from app.routes.patches import incidents_router as patch_incidents_router
 from app.routes.patches import patches_router
+from app.routes.verifications import patches_router as verification_patches_router
+from app.routes.verifications import verifications_router
 from app.schemas.incident import RootResponse
 
 
@@ -38,9 +41,9 @@ app = FastAPI(
         "SentinelOps — Multi-Agent Incident Response Copilot (Phase 1: "
         "backend foundation with manual log upload; Phase 2: Diagnoser "
         "Agent for root-cause diagnosis; Phase 3: Fixer Agent for patch "
-        "proposals). Diagnoses explain errors with evidence and confidence; "
-        "patch proposals are for human review only and are never applied "
-        "or verified automatically."
+        "proposals; Phase 4: Verifier Agent). Patch proposals are for human "
+        "review only; verification runs in an isolated workspace and never "
+        "modifies original project files or deploys anything."
     ),
     lifespan=lifespan,
 )
@@ -58,6 +61,8 @@ app.include_router(incidents_router)
 app.include_router(diagnoses_router)
 app.include_router(patch_incidents_router)
 app.include_router(patches_router)
+app.include_router(verification_patches_router)
+app.include_router(verifications_router)
 
 
 @app.get("/", response_model=RootResponse, tags=["root"])

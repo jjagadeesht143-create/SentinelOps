@@ -2,7 +2,7 @@
 
 SentinelOps is an autonomous multi-agent system that detects software errors, investigates root causes, generates code patches, verifies fixes in a sandbox, and requests human approval before deployment.
 
-> **Current status:** Phases 1–3 are complete. The backend accepts Python error logs, stores incidents in SQLite, diagnoses root causes with evidence and confidence (Phase 2), and generates human-reviewable patch proposals (Phase 3). Patch proposals are **never applied or verified automatically**; human approval and patch verification are later phases (not started).
+> **Current status:** Phases 1–4 are complete. The backend accepts Python error logs, stores incidents in SQLite, diagnoses root causes (Phase 2), generates human-reviewable patch proposals (Phase 3), and verifies proposals inside an isolated workspace without touching original files (Phase 4). Human approval and production patch application/deployment are later phases (not started).
 
 ## Architecture overview
 
@@ -57,7 +57,7 @@ SentinelOps/
 └─ docs/             # architecture documentation
 ```
 
-## API (Phase 1 + Phase 2 + Phase 3)
+## API (Phase 1 + Phase 2 + Phase 3 + Phase 4)
 
 | Method | Path | Description |
 |---|---|---|
@@ -72,6 +72,9 @@ SentinelOps/
 | `POST` | `/api/v1/incidents/{incident_id}/patches` | Phase 3: generate a patch proposal (`pending_review`), returns `201`; `409` if not diagnosed yet |
 | `GET` | `/api/v1/incidents/{incident_id}/patch` | Phase 3: latest patch proposal for the incident |
 | `GET` | `/api/v1/patches/{patch_id}` | Phase 3: retrieve one patch proposal by patch ID |
+| `POST` | `/api/v1/patches/{patch_id}/verify` | Phase 4: verify the proposal in an isolated workspace, returns `201` report (`passed`/`failed`/`inconclusive`) |
+| `GET` | `/api/v1/patches/{patch_id}/verification` | Phase 4: latest verification report for the patch |
+| `GET` | `/api/v1/verifications/{verification_id}` | Phase 4: retrieve one verification report by ID |
 
 Full backend details: [backend README](backend/README.md).
 
@@ -86,7 +89,7 @@ Live-verified against the running server (FastAPI on port 9000):
 
 Phase 3 endpoints are covered by the automated suite below (live-server verification follows the same restart pattern as Phase 2).
 
-Automated tests: **88 passed** (67 Phase 1+2 + 21 Phase 3). See [Phase 2 completion report](docs/phase2-completion-report.md) and [Phase 3 completion report](docs/phase3-completion-report.md).
+Automated tests: **116 passed** (88 Phase 1–3 + 28 Phase 4). See the [Phase 2](docs/phase2-completion-report.md), [Phase 3](docs/phase3-completion-report.md), and [Phase 4](docs/phase4-completion-report.md) completion reports.
 
 ## Safety stance
 
@@ -97,5 +100,5 @@ Uploaded logs are **data, never code**: they are never executed, imported, or ev
 - **Phase 1** — Backend foundation + manual log upload ✅ complete, verified
 - **Phase 2** — Diagnoser Agent (root-cause diagnosis) ✅ complete, live-verified (diagnose → 201, diagnosis → 200)
 - **Phase 3** — Fixer Agent (patch proposals, `pending_review`) ✅ complete — proposals only, never applied
-- Phase 4 — Sandbox verification of proposed patches *(not started)*
-- Phase 5/6 — Human approval workflow, deployment, React frontend *(not started)*
+- **Phase 4** — Verifier Agent (isolated workspace verification) ✅ complete — originals never modified; no container runtime on the dev machine, so the default fails closed as `inconclusive` unless a container backend is available or workspace isolation is explicitly enabled (see report)
+- Phase 5/6 — Human approval workflow, production application, deployment, React frontend *(not started)*

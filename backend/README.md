@@ -1,6 +1,6 @@
-# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3)
+# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3 + Phase 4)
 
-FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent (root-cause diagnosis with confidence and evidence), and the Phase 3 Fixer Agent (patch proposals for human review — never applied or verified automatically).
+FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent, the Phase 3 Fixer Agent (patch proposals for human review), and the Phase 4 Verifier Agent (isolated workspace verification — original files never modified).
 
 ## Tech stack
 
@@ -65,6 +65,9 @@ uvicorn app.main:app --reload --port 8000
 | `POST` | `/api/v1/incidents/{incident_id}/patches` | `201` patch proposal (Phase 3) | `404` unknown ID, `409` no diagnosis yet, `503` misconfigured provider |
 | `GET` | `/api/v1/incidents/{incident_id}/patch` | `200` latest patch proposal | `404` unknown ID / not diagnosed / no proposal yet |
 | `GET` | `/api/v1/patches/{patch_id}` | `200` patch proposal by ID | `404` unknown patch ID |
+| `POST` | `/api/v1/patches/{patch_id}/verify` | `201` verification report (Phase 4) | `404` unknown patch ID |
+| `GET` | `/api/v1/patches/{patch_id}/verification` | `200` latest verification report | `404` unknown patch / not verified yet |
+| `GET` | `/api/v1/verifications/{verification_id}` | `200` verification report by ID | `404` unknown verification ID |
 
 > **Verified (live server, port 9000):** `POST .../diagnose` returns **201 Created** and `GET .../diagnosis` returns **200 OK** with the persisted diagnosis (root cause, category, confidence, evidence). Full suite: **88 pytest tests passed** (Phase 3 endpoints covered by automated tests; live verification follows the same restart pattern as Phase 2). Details: [Phase 2 completion report](../docs/phase2-completion-report.md), [Phase 3 completion report](../docs/phase3-completion-report.md).
 
@@ -151,6 +154,35 @@ Diagnoser settings: `SENTINELOPS_DIAGNOSER_PROVIDER` (default `offline`; future 
 - Generating a proposal never modifies source files, the incident, or its diagnosis.
 
 Fixer setting: `SENTINELOPS_FIXER_PROVIDER` (default `offline`). Source inspection reuses `SENTINELOPS_SOURCE_ROOT` and stays confined to that root.
+
+### Verification report object (Phase 4)
+
+`POST /api/v1/patches/{patch_id}/verify` verifies the proposal in a disposable workspace and returns a persisted report. A `passed` report means the patch applied to the workspace copy and all required allowlisted checks passed there — production files are never changed.
+
+```json
+{
+  "id": "…", "patch_id": "…", "incident_id": "…",
+  "status": "passed", "stage": "complete",
+  "isolation_backend": "workspace", "isolation_level": "workspace_only",
+  "patch_applied": true,
+  "summary": "Patch applied cleanly in the isolated workspace and all required checks passed there. …",
+  "error": null, "notes": ["Copied 2 project test file(s) into the workspace."],
+  "commands": [{"name": "syntax_check", "argv": ["…python", "-m", "py_compile", "broken.py"], "exit_code": 0, "timed_out": false, "duration_ms": 120, "stdout": "", "stderr": ""}],
+  "duration_ms": 1500, "created_at": "2026-01-01T12:00:00Z"
+}
+```
+
+- Statuses: `pending`/`running` (transient), `passed`, `failed` (bad diff, apply failure, failing/timed-out checks), `inconclusive` (no diff, target missing, or safe isolation unavailable — nothing executed).
+- Commands come from a fixed server-side allowlist only (`py_compile`, project `pytest`); API requests and patch content cannot inject commands. Environment is sanitised (no secrets/API keys), per-command timeout applies, output is truncated.
+- Isolation: `SENTINELOPS_VERIFIER_BACKEND=auto|container|workspace`. `auto` prefers Docker/Podman (none on this dev machine → fails closed `inconclusive`). The `workspace` backend (temp copy + subprocess) is **not an OS sandbox** and runs only with `SENTINELOPS_ALLOW_WORKSPACE_ISOLATION=true`.
+
+Example:
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:9000/api/v1/patches/<patch_id>/verify"
+curl.exe "http://127.0.0.1:9000/api/v1/patches/<patch_id>/verification"
+curl.exe "http://127.0.0.1:9000/api/v1/verifications/<verification_id>"
+```
 
 Example (PowerShell / curl):
 
