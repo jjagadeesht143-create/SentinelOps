@@ -1,0 +1,137 @@
+# SentinelOps Architecture
+
+## Vision
+
+SentinelOps is a multi-agent incident response copilot: it detects software errors, investigates root causes, generates code patches, verifies fixes in a sandbox, and requests human approval before deployment.
+
+**Phase 1 scope is deliberately narrow:** a reliable FastAPI backend foundation with manual log upload. No AI agents, no patch generation, no deployment. Everything in this phase works independently and is covered by tests.
+
+## System context (Phase 1)
+
+```
+        ┌─────────────┐        HTTP         ┌────────────────────────────┐
+        │  Developer   │ ──────────────────▶ │  FastAPI application        │
+        │  (Swagger UI │   POST upload        │  app/main.py                │
+        │   / curl /   │   GET incidents      │                            │
+        │   future     │ ◀────────────────── │  ┌──────────────────────┐  │
+        │   React app) │   incident JSON      │  │ routes/incidents.py  │  │
+        └─────────────┘                      │  │  validate → parse →  │  │
+                                             │  │  store file + row    │  │
+                                             │  └──────┬──────────┬────┘  │
+                                             │         │          │       │
+                                             │  services/     database.py │
+                                             │  log_parser    (SQLAlchemy)│
+                                             │  (heuristic)       │       │
+                                             │         │          ▼       │
+                                             │         │    ┌───────────┐ │
+                                             │         └───▶│ SQLite    │ │
+                                             │  raw bytes   │ incidents │ │
+                                             │      │       └───────────┘ │
+                                             │      ▼                     │
+                                             │  uploads/<uuid>.log        │
+                                             └────────────────────────────┘
+```
+
+## Components
+
+### FastAPI application — `backend/app/main.py`
+Creates the `FastAPI` app, installs CORS middleware for future React origins (`localhost:3000`, `localhost:5173`), wires the health and incident routers, and runs `init_db()` on startup via a lifespan handler (creates tables + uploads directory).
+
+### Configuration — `backend/app/config.py`
+`pydantic-settings` `Settings` class. All values overridable via `SENTINELOPS_`-prefixed env vars or `backend/.env`. Holds the 2 MB upload limit, allowed extensions `{".log", ".txt"}`, database URL, and CORS origins. No secrets or API keys are hardcoded.
+
+### Database — `backend/app/database.py`
+SQLAlchemy 2.0 engine over SQLite (`sentinelops.db` in `backend/`), `SessionLocal`, declarative `Base`, `init_db()`, and the `get_db` FastAPI dependency. Relative SQLite paths are resolved against the backend directory so the server behaves the same regardless of the shell's working directory.
+
+### Incident model — `backend/app/models/incident.py`
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `String(36)` PK | UUID v4 string, generated per incident |
+| `filename` | `String(255)` | Sanitised original filename |
+| `stored_filename` | `String(255)` | Generated unique on-disk name (`uuid hex + ext`) |
+| `error_type` | `String(100)` | e.g. `NameError`, or `UnknownError` |
+| `error_message` | `Text` | Most relevant exception message |
+| `traceback` | `Text`, nullable | Last traceback block, when present |
+| `status` | `String(50)` | `detected` on creation |
+| `severity` | `String(20)` | Heuristic: `high` / `medium` / `low` |
+| `created_at` | `DateTime(tz)` | UTC, set at insert |
+
+### Schemas — `backend/app/schemas/incident.py`
+Pydantic v2 models: `IncidentResponse` (the public incident shape), `IncidentListResponse`, `HealthResponse`, `RootResponse`. `IncidentResponse` is built from ORM objects (`from_attributes=True`).
+
+### Routes
+
+**`routes/health.py`** — `GET /health` returns `{"status": "healthy", "service": "SentinelOps", "version": ...}`.
+
+**`routes/incidents.py`** — prefix `/api/v1/incidents`:
+
+- `POST /upload` (`201`): the core Phase 1 flow —
+  1. Sanitise the client filename (traversal stripped, unsafe chars replaced).
+  2. Validate the extension against the allowlist → `400` otherwise.
+  3. Read the body; reject empty (`400`) and > 2 MB (`413`) before touching disk.
+  4. Decode as UTF-8 text (invalid bytes replaced). The content is **never executed**.
+  5. Parse heuristically, write raw bytes to `uploads/<uuid>.<ext>`, insert the incident row, return it with its new UUID.
+- `GET ""`: all incidents, newest first.
+- `GET "/{incident_id}"`: one incident or `404`.
+
+### Log parser — `backend/app/services/log_parser.py`
+Pure, dependency-free, reusable service. `parse_log_content(text) -> ParsedLog`:
+
+- Scans for `ExceptionName: message` lines (dotted names normalised); the **last** match wins, matching traceback semantics where the final exception propagated.
+- Recognises the spec-required `NameError`, `TypeError`, `ValueError`, `ImportError`, `AttributeError` plus other common exceptions and custom `*Error` classes.
+- `extract_traceback()` returns the last `Traceback (most recent call last):` block through its exception line.
+- No identifiable exception → `UnknownError`, severity `low`, first meaningful log line as the message.
+- Severity heuristic: ImportError/SyntaxError family → `high`; common runtime errors → `medium`; unknown → `low`.
+
+> This parser is deterministic pattern matching. It does not perform, and the API does not claim, AI root-cause analysis.
+
+## Request lifecycle (upload)
+
+```
+client ──multipart .log──▶ POST /api/v1/incidents/upload
+                              │ extension? empty? size ≤ 2 MB?
+                              ├─ fail ──▶ 400 / 413 (nothing stored)
+                              │ pass
+                              ▼
+                         parse_log_content() ──▶ error_type/message/traceback/severity
+                              │
+                              ├─▶ uploads/<uuid4>.log   (raw bytes, unique name)
+                              └─▶ INSERT incidents row   (status=detected)
+                              ▼
+                         201 + incident JSON (with id)
+client ──GET /api/v1/incidents/{id}──▶ 200 stored incident / 404
+```
+
+## Security decisions
+
+- **No execution:** uploaded files are bytes on disk and rows in SQLite — never imported, eval'd, or run.
+- **Upload validation:** extension allowlist, 2 MB cap enforced on the actual byte count, empty/whitespace rejection, all before persistence.
+- **Filename safety:** `Path(...).name` strips traversal, a regex replaces unsafe characters, on-disk names are server-generated UUIDs, and the resolved destination is verified to stay inside `uploads/`.
+- **No secret exposure:** configuration comes from environment/`.env` (git-ignored); responses contain only incident data.
+- **CORS:** restricted to known local frontend origins with credentials, methods and headers allowed for the future React app.
+
+## Testing
+
+`backend/tests/` uses pytest + FastAPI `TestClient` against the real app and database:
+
+- `test_health.py` — homepage, health, OpenAPI/Swagger availability.
+- `test_incidents.py` — upload success (`.log`/`.txt`), invalid extension, empty file, oversized (413) and exact-limit uploads, retrieval (+404), listing, filename sanitisation.
+- `test_log_parser.py` — parametrised exception detection, traceback extraction, last-error-wins, no-exception logs, severity mapping.
+
+Run: `cd backend && pytest -v`.
+
+## Phase 2 — Diagnoser Agent (implemented)
+
+- **Diagnoser Agent** (`backend/app/agents/`): `DiagnoserAgent` orchestrates context retrieval → provider diagnosis → schema-validated `DiagnosisResult`. Providers implement one `diagnose(context)` protocol; the shipped default is the deterministic offline rule-based provider (no API key/network). `SENTINELOPS_DIAGNOSER_PROVIDER` selects the provider; unknown names fail with 503 at diagnose time. A future LLM provider plugs in behind the same interface.
+- **Context retrieval** (`services/context_retriever.py`): reads the incident's stored log from `uploads/` (falling back to incident metadata when the file is missing) and retrieves source snippets for traceback frames (`File "...", line N`) searched under `SENTINELOPS_SOURCE_ROOT` (default: repository root), confined to that root with skipped VCS/venv/upload dirs. Missing files become `missing_context` entries — never errors. Retrieved code is data, never executed.
+- **Rules** (`agents/rules.py`): category per exception family (`undefined_name`, `missing_dependency`, `type_mismatch`, `invalid_value`, `missing_attribute`, `missing_key`, `index_out_of_range`, `division_by_zero`, `missing_file`, `syntax_error`, `permission_denied`, `external_failure`, `assertion_failure`, `unknown`) with extracted entities (variable/module/key/attribute/file). Confidence is deterministic: category base + bonuses for entity, traceback frames, retrieved snippet, and entity-on-failing-line confirmation, clamped to [0, 1] (unknown ≤ 0.2–0.35).
+- **API**: `POST /api/v1/incidents/{id}/diagnose` (201, persists to the `diagnoses` table, transitions incident `detected` → `diagnosed`) and `GET /api/v1/incidents/{id}/diagnosis` (latest). Output includes `root_cause`, `explanation`, `evidence[]`, `primary_location`, `suggested_checks` (diagnostic checks only). **No code patches are generated** — that is Phase 3.
+- **Verified live** (running server, port 9000): `POST .../diagnose` → **201 Created**; `GET .../diagnosis` → **200 OK** with the persisted diagnosis. Automated suite: 67 tests passed. See `docs/phase2-completion-report.md`.
+
+## Future phases (not implemented)
+
+- **Phase 3:** patch generation from diagnoses + sandbox verification before any human sees them.
+- **Phase 4:** human approval gate and deployment, plus the React frontend in `frontend/`.
+
+Phase 1's contracts (incident shape, status lifecycle start, upload API) are designed so those phases extend rather than replace this foundation.

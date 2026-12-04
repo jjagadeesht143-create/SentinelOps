@@ -1,0 +1,87 @@
+"""Application configuration via pydantic-settings.
+
+All settings can be overridden through environment variables prefixed with
+``SENTINELOPS_`` or through a ``.env`` file in the backend directory.
+No secrets are hardcoded here.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/ directory (parent of app/)
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """Central application settings."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="SENTINELOPS_",
+        env_file=str(BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "SentinelOps"
+    app_version: str = "0.1.0"
+    debug: bool = False
+
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+    # SQLite by default; path is resolved relative to backend/
+    database_url: str = "sqlite:///./sentinelops.db"
+
+    # Upload handling
+    upload_dir: str = "uploads"
+    max_upload_size_bytes: int = 2 * 1024 * 1024  # 2 MB
+    allowed_extensions: set[str] = {".log", ".txt"}
+
+    # Phase 2 — Diagnoser Agent
+    # "offline" is the deterministic rule-based provider (no API key needed).
+    # Future LLM providers plug in behind the same interface via this setting.
+    diagnoser_provider: str = "offline"
+    # Root searched for source files referenced by tracebacks (e.g. app.py).
+    # Relative paths resolve against backend/; when unset, the repository
+    # root (parent of backend/) is searched. Missing files degrade safely
+    # to log-only diagnosis.
+    source_root: str | None = None
+    diagnosis_context_lines: int = 4
+    max_source_file_bytes: int = 1_000_000
+
+    # CORS — React dev servers (Vite 5173, CRA 3000) plus local FastAPI docs
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+    @property
+    def upload_path(self) -> Path:
+        """Absolute path to the uploads directory."""
+        path = Path(self.upload_dir)
+        if not path.is_absolute():
+            path = BACKEND_DIR / path
+        return path
+
+    @property
+    def source_path(self) -> Path:
+        """Absolute path of the source root searched by the Diagnoser."""
+        if self.source_root:
+            path = Path(self.source_root)
+            if not path.is_absolute():
+                path = BACKEND_DIR / path
+            return path
+        # Default: repository root (parent of backend/)
+        return BACKEND_DIR.parent
+
+    @property
+    def backend_dir(self) -> Path:
+        return BACKEND_DIR
+
+
+settings = Settings()
