@@ -65,6 +65,10 @@ class Settings(BaseSettings):
     verifier_timeout_seconds: int = 30
     verifier_max_output_chars: int = 20_000
 
+    # Phase 5 — Supervisor Agent (orchestration + human approval gate).
+    # Approval records a decision only; it never applies or deploys.
+    supervisor_max_retries: int = 3
+
     # CORS — React dev servers (Vite 5173, CRA 3000) plus local FastAPI docs
     cors_origins: list[str] = [
         "http://localhost:3000",

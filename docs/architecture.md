@@ -143,8 +143,16 @@ Run: `cd backend && pytest -v`.
 - **Statuses/API**: `pending`/`running` transient; terminal `passed` (applied + all required checks passed in workspace), `failed` (validation/apply/check failure), `inconclusive` (no diff, missing target, isolation unavailable). New `verifications` table. `POST /api/v1/patches/{id}/verify` (201), `GET /api/v1/patches/{id}/verification`, `GET /api/v1/verifications/{id}`. Original files, incidents, diagnoses, and proposals are never modified by verification.
 - **Not implemented**: human approval, production patch application, and deployment are Phase 5+.
 
+## Phase 5 — Supervisor Agent (implemented, orchestration + human approval gate)
+
+- **Supervisor Agent** (`backend/app/agents/supervisor.py`): calls the existing `DiagnoserAgent`, `FixerAgent`, and `VerifierAgent` directly (no duplicated diagnosis/fix/verification logic) and persists each result with the Phase 2–4 row conventions. Execution is synchronous per request; each agent step commits before the next starts, so a failure preserves all previous results. A patch is executed only inside the Phase 4 verifier — the Supervisor never runs patch content, edits sources, or deploys.
+- **State machine** (server-side only, `ALLOWED_TRANSITIONS`): `pending → diagnosing → diagnosed → generating_patch → patch_generated → verifying → verified → awaiting_approval → approved | rejected`, with `verification_failed`, `failed`, and `cancelled` exits. `verified` requires the linked verification report to be exactly `passed`; `failed`/`inconclusive` verifications transition to `verification_failed` and can never be approved. Clients cannot supply states (decision requests accept only `reviewer`/`comment`, extra fields are rejected with 422).
+- **Persistence**: new `workflows` table (incident/diagnosis/patch/verification links, status, stage, error, retry count, start/completion timestamps), `workflow_executions` (per-agent attempt, status, result link, error, duration), `workflow_transitions` (append-only from/to history with actor), and `workflow_approvals` (one decision per workflow via a unique constraint, linked to the exact patch + verification, with reviewer/comment/timestamp).
+- **Human gate**: `POST /api/v1/workflows/{id}/approve|reject` works only from `awaiting_approval`, re-reads the linked verification (must be `passed` and belong to the workflow's patch) and refuses duplicates/conflicts with 409. The decision is recorded only — the patch proposal stays `pending_review`/`not_applied`; there is no application or deployment path.
+- **Failure/retry/cancel**: missing incident/workflow → 404; agent exceptions → workflow `failed` with the failing execution and error preserved; duplicate active workflow per incident → 409; `retry` (failed/verification_failed only, capped by `SENTINELOPS_SUPERVISOR_MAX_RETRIES=3`) resumes from preserved diagnosis/patch rows (recorded as `skipped` executions) and creates a new verification report; `cancel` works only before a terminal state. `GET /api/v1/workflows/{id}/report` assembles the final incident response report (`production_patch_applied: false`, `deployed: false`).
+
 ## Future phases (not implemented)
 
-- **Phase 5/6:** human approval gate, production application and deployment, plus the React frontend in `frontend/`.
+- **Phase 6:** production patch application and deployment, plus the React frontend in `frontend/`.
 
 Phase 1's contracts (incident shape, status lifecycle start, upload API) are designed so those phases extend rather than replace this foundation.

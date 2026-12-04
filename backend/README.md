@@ -1,6 +1,6 @@
-# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3 + Phase 4)
+# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5)
 
-FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent, the Phase 3 Fixer Agent (patch proposals for human review), and the Phase 4 Verifier Agent (isolated workspace verification — original files never modified).
+FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent, the Phase 3 Fixer Agent (patch proposals for human review), the Phase 4 Verifier Agent (isolated workspace verification — original files never modified), and the Phase 5 Supervisor Agent (orchestration with a mandatory human approval gate — approval never applies or deploys).
 
 ## Tech stack
 
@@ -68,6 +68,16 @@ uvicorn app.main:app --reload --port 8000
 | `POST` | `/api/v1/patches/{patch_id}/verify` | `201` verification report (Phase 4) | `404` unknown patch ID |
 | `GET` | `/api/v1/patches/{patch_id}/verification` | `200` latest verification report | `404` unknown patch / not verified yet |
 | `GET` | `/api/v1/verifications/{verification_id}` | `200` verification report by ID | `404` unknown verification ID |
+| `POST` | `/api/v1/incidents/{incident_id}/workflows` | `201` workflow (Phase 5) | `404` unknown ID, `409` active workflow exists |
+| `GET` | `/api/v1/incidents/{incident_id}/workflows` | `200` workflows for incident | `404` unknown ID |
+| `GET` | `/api/v1/workflows` | `200` workflows (`incident_id`/`status` filters) | `422` invalid status filter |
+| `GET` | `/api/v1/workflows/{workflow_id}` | `200` workflow + executions + decision | `404` unknown workflow ID |
+| `GET` | `/api/v1/workflows/{workflow_id}/history` | `200` transitions + executions | `404` unknown workflow ID |
+| `GET` | `/api/v1/workflows/{workflow_id}/report` | `200` final incident response report | `404` unknown workflow ID |
+| `POST` | `/api/v1/workflows/{workflow_id}/approve` | `200` approved workflow | `404` unknown ID, `409` not awaiting approval / verification not `passed` / duplicate decision, `422` blank reviewer or client-supplied state |
+| `POST` | `/api/v1/workflows/{workflow_id}/reject` | `200` rejected workflow | `404` unknown ID, `409` invalid state / duplicate decision |
+| `POST` | `/api/v1/workflows/{workflow_id}/cancel` | `200` cancelled workflow | `404` unknown ID, `409` already terminal |
+| `POST` | `/api/v1/workflows/{workflow_id}/retry` | `200` resumed workflow | `404` unknown ID, `409` not failed / retry limit reached |
 
 > **Verified (live server, port 9000):** `POST .../diagnose` returns **201 Created** and `GET .../diagnosis` returns **200 OK** with the persisted diagnosis (root cause, category, confidence, evidence). Full suite: **88 pytest tests passed** (Phase 3 endpoints covered by automated tests; live verification follows the same restart pattern as Phase 2). Details: [Phase 2 completion report](../docs/phase2-completion-report.md), [Phase 3 completion report](../docs/phase3-completion-report.md).
 
@@ -184,6 +194,35 @@ curl.exe "http://127.0.0.1:9000/api/v1/patches/<patch_id>/verification"
 curl.exe "http://127.0.0.1:9000/api/v1/verifications/<verification_id>"
 ```
 
+### Workflow object (Phase 5)
+
+`POST /api/v1/incidents/{incident_id}/workflows` runs the Supervisor synchronously: Diagnoser → Fixer → Verifier (each step persisted by the existing Phase 2–4 conventions), then stops for a human. With default settings on this machine the verifier fails closed, so a typical first run ends `verification_failed` with an `inconclusive` verification — approval is then blocked (`409`) until a retry with a real isolation backend passes.
+
+```json
+{
+  "id": "…", "incident_id": "…", "diagnosis_id": "…", "patch_id": "…",
+  "verification_id": "…", "status": "awaiting_approval", "stage": "approval",
+  "error": null, "retry_count": 0,
+  "started_at": "2026-01-01T12:00:00Z", "completed_at": null,
+  "approval": null,
+  "executions": [{"agent_name": "diagnoser", "status": "succeeded", "attempt": 1}]
+}
+```
+
+- States: `pending → diagnosing → diagnosed → generating_patch → patch_generated → verifying → verified → awaiting_approval → approved|rejected`, plus `verification_failed`, `failed`, `cancelled`. `verified` is reached **only** when the linked Phase 4 report is `passed`; `failed`/`inconclusive` verifications end at `verification_failed`.
+- One active workflow per incident (`409` on duplicates); one human decision per workflow (unique in the database, `409` on duplicate/conflicting decisions). Approval is linked to the exact `patch_id` + `verification_id` and re-checks that the report is `passed` and belongs to that patch.
+- Approval/rejection **only records the decision** (reviewer, comment, timestamp). It never applies the patch, edits sources, or deploys; the patch stays `pending_review`/`not_applied`.
+- `retry` resumes a `failed`/`verification_failed` workflow from preserved results (existing diagnosis/patch are reused and recorded as `skipped` executions; the verifier re-runs and creates a new report). Cap: `SENTINELOPS_SUPERVISOR_MAX_RETRIES` (default 3). `GET .../report` assembles the final incident response report with `production_patch_applied: false, deployed: false`.
+
+Example:
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:9000/api/v1/incidents/<incident_id>/workflows"
+curl.exe "http://127.0.0.1:9000/api/v1/workflows/<workflow_id>/history"
+curl.exe -X POST "http://127.0.0.1:9000/api/v1/workflows/<workflow_id>/approve" -H "Content-Type: application/json" -d '{"reviewer":"alice","comment":"verified in isolation"}'
+curl.exe "http://127.0.0.1:9000/api/v1/workflows/<workflow_id>/report"
+```
+
 Example (PowerShell / curl):
 
 ```powershell
@@ -262,10 +301,16 @@ app/
     diagnoser.py     # Diagnoser Agent orchestrator (Phase 2)
     providers.py     # provider interface + offline rule-based provider
     rules.py         # deterministic root-cause rules
+    fixer.py         # Fixer Agent (Phase 3)
+    verifier.py      # Verifier Agent (Phase 4)
+    supervisor.py    # Supervisor Agent orchestration + approval gate (Phase 5)
   routes/
     health.py        # GET /health
     incidents.py     # POST upload, GET list, GET by id
     diagnoses.py     # POST diagnose, GET latest diagnosis (Phase 2)
+    patches.py       # patch proposals (Phase 3)
+    verifications.py # isolated verification (Phase 4)
+    workflows.py     # Supervisor workflows + human decisions (Phase 5)
   services/
     log_parser.py    # heuristic Python exception parser
     context_retriever.py # log + source retrieval for diagnosis (Phase 2)

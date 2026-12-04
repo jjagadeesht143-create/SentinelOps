@@ -18,8 +18,21 @@ from app.schemas.incident import (
     IncidentResponse,
     RootResponse,
 )
+from app.schemas.workflow import (
+    AgentExecutionResponse,
+    ApprovalRequest,
+    ApprovalResponse,
+    WorkflowDetailResponse,
+    WorkflowHistoryResponse,
+    WorkflowReportResponse,
+    WorkflowResponse,
+    WorkflowTransitionResponse,
+)
 
 __all__ = [
+    "AgentExecutionResponse",
+    "ApprovalRequest",
+    "ApprovalResponse",
     "DiagnosisResponse",
     "DiagnosisResult",
     "EvidenceItem",
@@ -33,4 +46,9 @@ __all__ = [
     "IncidentResponse",
     "RootResponse",
     "SourceLocation",
+    "WorkflowDetailResponse",
+    "WorkflowHistoryResponse",
+    "WorkflowReportResponse",
+    "WorkflowResponse",
+    "WorkflowTransitionResponse",
 ]
