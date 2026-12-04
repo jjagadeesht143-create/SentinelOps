@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     diagnosis_context_lines: int = 4
     max_source_file_bytes: int = 1_000_000
 
+    # Phase 3 — Fixer Agent (proposals only; never applies patches)
+    fixer_provider: str = "offline"
+
     # CORS — React dev servers (Vite 5173, CRA 3000) plus local FastAPI docs
     cors_origins: list[str] = [
         "http://localhost:3000",

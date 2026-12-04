@@ -124,8 +124,14 @@ class ContextRetriever:
             return resolved if resolved.is_file() else None
 
         direct = root / rel
-        if direct.is_file():
-            return direct
+        try:
+            # Confine even relative paths: "../secret.py" must not escape root.
+            direct.resolve().relative_to(root.resolve())
+        except (OSError, ValueError):
+            pass  # escapes the root: fall through to the confined basename search
+        else:
+            if direct.is_file():
+                return direct
 
         basename = candidate.name
         if not basename:
@@ -171,6 +177,21 @@ class ContextRetriever:
             target_text=lines[target - 1],
             content="\n".join(lines[start - 1:end]),
         )
+
+    def read_source_lines(self, path: Path) -> list[str] | None:
+        """Return all lines of an already-located source file, or None.
+
+        Re-checks confinement to the source root and the size cap, so
+        callers (e.g. the Fixer Agent building a diff) can rely on it
+        without re-implementing the safety checks. Read-only.
+        """
+        try:
+            path.resolve().relative_to(settings.source_path.resolve())
+            if path.stat().st_size > settings.max_source_file_bytes:
+                return None
+            return path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except (OSError, ValueError):
+            return None
 
     # -- combined ----------------------------------------------------------
     def build_context(self, incident) -> DiagnosisContext:

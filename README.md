@@ -2,7 +2,7 @@
 
 SentinelOps is an autonomous multi-agent system that detects software errors, investigates root causes, generates code patches, verifies fixes in a sandbox, and requests human approval before deployment.
 
-> **Current status:** Phase 1 (backend foundation + log upload) and Phase 2 (Diagnoser Agent) are complete and verified. The backend accepts Python error logs, stores incidents in SQLite, and — on demand — diagnoses root causes with evidence and a confidence score. No automatic code fixing yet (Phase 3, not started).
+> **Current status:** Phases 1–3 are complete. The backend accepts Python error logs, stores incidents in SQLite, diagnoses root causes with evidence and confidence (Phase 2), and generates human-reviewable patch proposals (Phase 3). Patch proposals are **never applied or verified automatically**; human approval and patch verification are later phases (not started).
 
 ## Architecture overview
 
@@ -57,7 +57,7 @@ SentinelOps/
 └─ docs/             # architecture documentation
 ```
 
-## API (Phase 1 + Phase 2)
+## API (Phase 1 + Phase 2 + Phase 3)
 
 | Method | Path | Description |
 |---|---|---|
@@ -69,6 +69,9 @@ SentinelOps/
 | `POST` | `/api/v1/incidents/upload` | Upload a `.log`/`.txt` file (max 2 MB), returns `201` with the incident including its unique `id` |
 | `POST` | `/api/v1/incidents/{incident_id}/diagnose` | Phase 2: diagnose root cause (confidence + evidence), persists diagnosis, returns `201` |
 | `GET` | `/api/v1/incidents/{incident_id}/diagnosis` | Phase 2: latest persisted diagnosis |
+| `POST` | `/api/v1/incidents/{incident_id}/patches` | Phase 3: generate a patch proposal (`pending_review`), returns `201`; `409` if not diagnosed yet |
+| `GET` | `/api/v1/incidents/{incident_id}/patch` | Phase 3: latest patch proposal for the incident |
+| `GET` | `/api/v1/patches/{patch_id}` | Phase 3: retrieve one patch proposal by patch ID |
 
 Full backend details: [backend README](backend/README.md).
 
@@ -81,15 +84,18 @@ Live-verified against the running server (FastAPI on port 9000):
 | `POST /api/v1/incidents/{incident_id}/diagnose` | **201 Created** — diagnosis persisted |
 | `GET /api/v1/incidents/{incident_id}/diagnosis` | **200 OK** — latest diagnosis returned (root cause, category, confidence, evidence) |
 
-Automated tests: **67 passed** (31 Phase 1 + 36 Phase 2). See [Phase 2 completion report](docs/phase2-completion-report.md).
+Phase 3 endpoints are covered by the automated suite below (live-server verification follows the same restart pattern as Phase 2).
+
+Automated tests: **88 passed** (67 Phase 1+2 + 21 Phase 3). See [Phase 2 completion report](docs/phase2-completion-report.md) and [Phase 3 completion report](docs/phase3-completion-report.md).
 
 ## Safety stance
 
-Uploaded logs are **data, never code**: they are never executed, imported, or evaluated. Filenames are sanitised, uploads are size/extension/emptiness-checked, and files are stored under generated unique names. Phase 1 log parsing is deterministic heuristic pattern matching. The Phase 2 Diagnoser's default provider is a deterministic offline rule-based engine behind a pluggable interface (no LLM is configured or called yet); it returns explanations with evidence and confidence, and never generates or applies code fixes.
+Uploaded logs are **data, never code**: they are never executed, imported, or evaluated. Filenames are sanitised, uploads are size/extension/emptiness-checked, and files are stored under generated unique names. Phase 1 log parsing is deterministic heuristic pattern matching. The Phase 2 Diagnoser's default provider is a deterministic offline rule-based engine behind a pluggable interface (no LLM is configured or called yet); it returns explanations with evidence and confidence. The Phase 3 Fixer only *proposes* patches for human review: it never edits source files, never applies or executes patches, confines source inspection to the configured source root, and returns a labelled suggestion without a diff when a reliable fix cannot be derived. Keep the four stages distinct: **proposal ≠ approval ≠ application ≠ verification** — only the first exists today.
 
 ## Roadmap
 
 - **Phase 1** — Backend foundation + manual log upload ✅ complete, verified
 - **Phase 2** — Diagnoser Agent (root-cause diagnosis) ✅ complete, live-verified (diagnose → 201, diagnosis → 200)
-- Phase 3 — Patch generation + sandbox verification of generated patches *(not started)*
-- Phase 4 — Human approval workflow and React frontend
+- **Phase 3** — Fixer Agent (patch proposals, `pending_review`) ✅ complete — proposals only, never applied
+- Phase 4 — Sandbox verification of proposed patches *(not started)*
+- Phase 5/6 — Human approval workflow, deployment, React frontend *(not started)*

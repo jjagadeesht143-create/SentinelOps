@@ -6,6 +6,7 @@ from app.schemas.diagnosis import (
     EvidenceItem,
     SourceLocation,
 )
+from app.schemas.patch import PatchProposalResponse, PatchProposalResult
 from app.schemas.incident import (
     HealthResponse,
     IncidentListResponse,
@@ -17,6 +18,8 @@ __all__ = [
     "DiagnosisResponse",
     "DiagnosisResult",
     "EvidenceItem",
+    "PatchProposalResponse",
+    "PatchProposalResult",
     "HealthResponse",
     "IncidentListResponse",
     "IncidentResponse",

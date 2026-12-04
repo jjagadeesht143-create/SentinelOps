@@ -129,9 +129,16 @@ Run: `cd backend && pytest -v`.
 - **API**: `POST /api/v1/incidents/{id}/diagnose` (201, persists to the `diagnoses` table, transitions incident `detected` → `diagnosed`) and `GET /api/v1/incidents/{id}/diagnosis` (latest). Output includes `root_cause`, `explanation`, `evidence[]`, `primary_location`, `suggested_checks` (diagnostic checks only). **No code patches are generated** — that is Phase 3.
 - **Verified live** (running server, port 9000): `POST .../diagnose` → **201 Created**; `GET .../diagnosis` → **200 OK** with the persisted diagnosis. Automated suite: 67 tests passed. See `docs/phase2-completion-report.md`.
 
+## Phase 3 — Fixer Agent (implemented, proposals only)
+
+- **Fixer Agent** (`backend/app/agents/fixer.py`, `fix_rules.py`): consumes an incident + its persisted latest `Diagnosis` (reusing the Phase 2 structures: category, root cause, affected file/line, evidence). Source context comes from the same source-root-confined `ContextRetriever` (read-only; a relative `../` escape in `find_source_file` was closed in this phase). Providers implement one `propose(...)` protocol; default is the deterministic offline provider selected by `SENTINELOPS_FIXER_PROVIDER`.
+- **Diff policy**: a unified diff (computed in memory with `difflib`) is generated only when the failing line was actually retrieved and the fix is mechanical — currently a missing colon on a compound-statement header (ambiguous headers with unbalanced parens/continuations are refused). All other categories get a clearly labelled `suggested_fix` in words with `proposed_diff: null`; no paths, values, or code are invented.
+- **Persistence/API**: new `patch_proposals` table (FK to incidents + diagnoses). `POST /api/v1/incidents/{id}/patches` (201; 404 unknown incident, 409 no diagnosis yet), `GET /api/v1/incidents/{id}/patch` (latest; distinct 404 messages), `GET /api/v1/patches/{patch_id}`. Every proposal is `status: pending_review` with `application_status: not_applied` and `verification_status: not_verified`. Proposal generation does not change incident/diagnosis state.
+- **Not implemented**: human approval, patch application, sandbox execution, and verification are Phase 4+; nothing in Phase 3 edits, applies, or executes code.
+
 ## Future phases (not implemented)
 
-- **Phase 3:** patch generation from diagnoses + sandbox verification before any human sees them.
-- **Phase 4:** human approval gate and deployment, plus the React frontend in `frontend/`.
+- **Phase 4:** sandbox verification of proposed patches before any human sees them.
+- **Phase 5/6:** human approval gate and deployment, plus the React frontend in `frontend/`.
 
 Phase 1's contracts (incident shape, status lifecycle start, upload API) are designed so those phases extend rather than replace this foundation.

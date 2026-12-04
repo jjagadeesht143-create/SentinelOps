@@ -1,6 +1,6 @@
-# SentinelOps Backend (Phase 1 + Phase 2)
+# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3)
 
-FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, and the Phase 2 Diagnoser Agent (root-cause diagnosis with confidence and evidence; no automatic code fixing).
+FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent (root-cause diagnosis with confidence and evidence), and the Phase 3 Fixer Agent (patch proposals for human review — never applied or verified automatically).
 
 ## Tech stack
 
@@ -62,8 +62,11 @@ uvicorn app.main:app --reload --port 8000
 | `POST` | `/api/v1/incidents/upload` | `201` created incident | `400` bad extension / empty file, `413` over 2 MB |
 | `POST` | `/api/v1/incidents/{incident_id}/diagnose` | `201` persisted diagnosis (Phase 2) ✅ live-verified | `404` unknown ID, `503` misconfigured provider |
 | `GET` | `/api/v1/incidents/{incident_id}/diagnosis` | `200` latest diagnosis ✅ live-verified | `404` unknown ID / not diagnosed yet |
+| `POST` | `/api/v1/incidents/{incident_id}/patches` | `201` patch proposal (Phase 3) | `404` unknown ID, `409` no diagnosis yet, `503` misconfigured provider |
+| `GET` | `/api/v1/incidents/{incident_id}/patch` | `200` latest patch proposal | `404` unknown ID / not diagnosed / no proposal yet |
+| `GET` | `/api/v1/patches/{patch_id}` | `200` patch proposal by ID | `404` unknown patch ID |
 
-> **Verified (live server, port 9000):** `POST .../diagnose` returns **201 Created** and `GET .../diagnosis` returns **200 OK** with the persisted diagnosis (root cause, category, confidence, evidence). Full suite: **67 pytest tests passed**. Details: [Phase 2 completion report](../docs/phase2-completion-report.md).
+> **Verified (live server, port 9000):** `POST .../diagnose` returns **201 Created** and `GET .../diagnosis` returns **200 OK** with the persisted diagnosis (root cause, category, confidence, evidence). Full suite: **88 pytest tests passed** (Phase 3 endpoints covered by automated tests; live verification follows the same restart pattern as Phase 2). Details: [Phase 2 completion report](../docs/phase2-completion-report.md), [Phase 3 completion report](../docs/phase3-completion-report.md).
 
 ### Incident object
 
@@ -116,6 +119,46 @@ schema-validated diagnosis. It explains the error — it never generates code fi
 - Diagnosing transitions the incident `status` from `detected` to `diagnosed`. Re-diagnosing keeps history; `GET .../diagnosis` returns the latest.
 
 Diagnoser settings: `SENTINELOPS_DIAGNOSER_PROVIDER` (default `offline`; future LLM providers plug in behind the same interface), `SENTINELOPS_SOURCE_ROOT` (where traceback-referenced source files are searched; default repository root), `SENTINELOPS_DIAGNOSIS_CONTEXT_LINES`.
+
+### Patch proposal object (Phase 3)
+
+`POST /{incident_id}/patches` runs the Fixer Agent over the latest diagnosis and returns a persisted proposal. A proposal is **not** an applied or verified fix.
+
+```json
+{
+  "id": "5bc8a8a8-7e9f-4b71-b38f-8213113bf5f9",
+  "incident_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "diagnosis_id": "9c5e4f17-3b49-4af4-b602-b628e8771ccf",
+  "affected_file": "broken.py",
+  "affected_line": 2,
+  "problem_description": "SyntaxError at broken.py line 2: ...",
+  "root_cause_explanation": "The Python parser could not parse the source: invalid syntax ...",
+  "proposed_diff": "--- a/broken.py\n+++ b/broken.py\n@@ ...\n-if x\n+if x:\n",
+  "diff_available": true,
+  "suggested_fix": "Suggested fix (human review required): add the missing ':' ...",
+  "change_explanation": "The retrieved failing line is a compound-statement header without its terminating colon ...",
+  "suggested_tests": ["Import or run the module ... and confirm it parses without SyntaxError."],
+  "status": "pending_review",
+  "application_status": "not_applied",
+  "verification_status": "not_verified",
+  "provider": "offline",
+  "created_at": "2026-01-01T12:00:00Z"
+}
+```
+
+- `proposed_diff` is present only when the failing line was retrieved and a mechanical fix is reliable (currently: missing colon). Otherwise `diff_available` is `false`, `proposed_diff` is `null`, and `suggested_fix` describes the change in words — no file paths or code are invented.
+- `status` is always `pending_review` in Phase 3. Human approval, patch application, and verification are **not implemented** (later phases).
+- Generating a proposal never modifies source files, the incident, or its diagnosis.
+
+Fixer setting: `SENTINELOPS_FIXER_PROVIDER` (default `offline`). Source inspection reuses `SENTINELOPS_SOURCE_ROOT` and stays confined to that root.
+
+Example (PowerShell / curl):
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:9000/api/v1/incidents/<incident_id>/patches"
+curl.exe "http://127.0.0.1:9000/api/v1/incidents/<incident_id>/patch"
+curl.exe "http://127.0.0.1:9000/api/v1/patches/<patch_id>"
+```
 
 ## Example: upload a log via Swagger UI
 
