@@ -13,13 +13,14 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
 from app.models.incident import Incident
 from app.schemas.incident import IncidentResponse
+from app.services.event_bus import event_bus
 from app.services.log_parser import parse_log_content
 
 router = APIRouter(prefix="/api/v1/incidents", tags=["incidents"])
@@ -138,6 +139,12 @@ async def upload_log(
     db.add(incident)
     db.commit()
     db.refresh(incident)
+    event_bus.broadcast_sync(
+        "incident.created",
+        {"incident_id": incident.id, "error_type": incident.error_type,
+         "severity": incident.severity, "status": incident.status,
+         "filename": incident.filename},
+    )
     return incident
 
 
@@ -146,13 +153,29 @@ async def upload_log(
     response_model=list[IncidentResponse],
     summary="List all incidents (newest first)",
 )
-def list_incidents(db: Session = Depends(get_db)) -> list[Incident]:
-    """Return all incidents ordered by creation time, newest first."""
-    return (
-        db.query(Incident)
-        .order_by(Incident.created_at.desc())
-        .all()
-    )
+def list_incidents(
+    search: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    incident_status: str | None = Query(default=None, alias="status"),
+    error_type: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[Incident]:
+    """Return incidents newest first, with optional dashboard filters."""
+    query = db.query(Incident)
+    if severity is not None:
+        query = query.filter(Incident.severity == severity)
+    if incident_status is not None:
+        query = query.filter(Incident.status == incident_status)
+    if error_type is not None:
+        query = query.filter(Incident.error_type == error_type)
+    if search:
+        needle = f"%{search}%"
+        query = query.filter(
+            (Incident.error_type.ilike(needle))
+            | (Incident.error_message.ilike(needle))
+            | (Incident.filename.ilike(needle))
+        )
+    return query.order_by(Incident.created_at.desc()).all()
 
 
 @router.get(

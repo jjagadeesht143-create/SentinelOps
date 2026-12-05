@@ -19,6 +19,7 @@ from app.models.diagnosis import Diagnosis
 from app.models.incident import Incident
 from app.models.patch import PatchProposal
 from app.schemas.patch import PatchProposalResponse
+from app.services.event_bus import event_bus
 
 incidents_router = APIRouter(prefix="/api/v1/incidents", tags=["patches"])
 patches_router = APIRouter(prefix="/api/v1/patches", tags=["patches"])
@@ -131,6 +132,12 @@ def generate_patch_proposal(
     db.add(row)
     db.commit()
     db.refresh(row)
+    event_bus.broadcast_sync(
+        "patch.proposed",
+        {"incident_id": incident.id, "patch_id": row.id,
+         "diagnosis_id": row.diagnosis_id, "status": row.status,
+         "diff_available": row.diff_available},
+    )
     return _to_response(row)
 
 

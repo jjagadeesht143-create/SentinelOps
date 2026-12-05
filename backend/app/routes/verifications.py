@@ -19,6 +19,7 @@ from app.models.incident import Incident
 from app.models.patch import PatchProposal
 from app.models.verification import Verification
 from app.schemas.verification import CommandResult, VerificationResponse
+from app.services.event_bus import event_bus
 
 patches_router = APIRouter(prefix="/api/v1/patches", tags=["verifications"])
 verifications_router = APIRouter(prefix="/api/v1/verifications", tags=["verifications"])
@@ -106,6 +107,12 @@ def verify_patch(patch_id: str, db: Session = Depends(get_db)) -> VerificationRe
     row.duration_ms = result.duration_ms
     db.commit()
     db.refresh(row)
+    event_bus.broadcast_sync(
+        "verification.completed",
+        {"verification_id": row.id, "patch_id": row.patch_id,
+         "incident_id": row.incident_id, "status": row.status,
+         "stage": row.stage},
+    )
     return _to_response(row)
 
 

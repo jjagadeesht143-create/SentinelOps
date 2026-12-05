@@ -1,6 +1,6 @@
-# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5)
+# SentinelOps Backend (Phase 1 + Phase 2 + Phase 3 + Phase 4 + Phase 5 + Phase 6)
 
-FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent, the Phase 3 Fixer Agent (patch proposals for human review), the Phase 4 Verifier Agent (isolated workspace verification — original files never modified), and the Phase 5 Supervisor Agent (orchestration with a mandatory human approval gate — approval never applies or deploys).
+FastAPI backend with secure manual log upload, heuristic Python log parsing, SQLite incident storage, the Phase 2 Diagnoser Agent, the Phase 3 Fixer Agent (patch proposals for human review), the Phase 4 Verifier Agent (isolated workspace verification — original files never modified), the Phase 5 Supervisor Agent (orchestration with a mandatory human approval gate — approval never applies or deploys), and Phase 6 live log monitoring, WebSocket events and dashboard aggregation APIs.
 
 ## Tech stack
 
@@ -78,6 +78,14 @@ uvicorn app.main:app --reload --port 8000
 | `POST` | `/api/v1/workflows/{workflow_id}/reject` | `200` rejected workflow | `404` unknown ID, `409` invalid state / duplicate decision |
 | `POST` | `/api/v1/workflows/{workflow_id}/cancel` | `200` cancelled workflow | `404` unknown ID, `409` already terminal |
 | `POST` | `/api/v1/workflows/{workflow_id}/retry` | `200` resumed workflow | `404` unknown ID, `409` not failed / retry limit reached |
+| `GET` | `/api/v1/incidents?search=&severity=&status=&error_type=` | `200` filtered incidents (Phase 6; unfiltered unchanged) | — |
+| `GET` | `/api/v1/monitoring/status` | `200` monitoring status + sources (Phase 6) | — |
+| `GET` | `/api/v1/monitoring/sources` | `200` configured sources only (Phase 6) | — |
+| `GET` | `/api/v1/monitoring/events?limit=` | `200` persisted monitoring events (Phase 6) | `422` limit out of range |
+| `POST` | `/api/v1/monitoring/start` · `/stop` · `/poll` | `200` status / poll result (Phase 6, idempotent, no path input) | — |
+| `WS` | `/api/v1/ws/events` | live events + `ping`→`pong` (Phase 6) | — |
+| `GET` | `/api/v1/dashboard/overview` | `200` real overview metrics (Phase 6) | — |
+| `GET` | `/api/v1/dashboard/analytics` | `200` trends/distributions (Phase 6) | — |
 
 > **Verified (live server, port 9000):** `POST .../diagnose` returns **201 Created** and `GET .../diagnosis` returns **200 OK** with the persisted diagnosis (root cause, category, confidence, evidence). Full suite: **88 pytest tests passed** (Phase 3 endpoints covered by automated tests; live verification follows the same restart pattern as Phase 2). Details: [Phase 2 completion report](../docs/phase2-completion-report.md), [Phase 3 completion report](../docs/phase3-completion-report.md).
 
@@ -230,6 +238,26 @@ curl.exe -X POST "http://127.0.0.1:9000/api/v1/incidents/<incident_id>/patches"
 curl.exe "http://127.0.0.1:9000/api/v1/incidents/<incident_id>/patch"
 curl.exe "http://127.0.0.1:9000/api/v1/patches/<patch_id>"
 ```
+
+### Phase 6 — live monitoring, WebSocket events, dashboard APIs
+
+Monitoring is **off by default** and only ever opens explicitly configured files:
+
+```ini
+SENTINELOPS_MONITOR_ENABLED=false
+SENTINELOPS_MONITOR_LOG_PATHS=C:\path\to\app.log,C:\path\to\worker.log
+SENTINELOPS_MONITOR_ALLOWED_DIRS=C:\path\to
+SENTINELOPS_MONITOR_POLL_INTERVAL_SECONDS=1.0
+SENTINELOPS_MONITOR_MAX_BYTES_PER_POLL=262144
+SENTINELOPS_MONITOR_MAX_LINES_PER_POLL=1000
+SENTINELOPS_MONITOR_MAX_SOURCES=20
+```
+
+Each configured path must resolve (symlinks included) inside an allowed directory (default: repository root + `backend/`); traversal and symlink escapes are rejected at load. A single asyncio poller tracks per-file offset + file identity, handles rotation/truncation/missing files, reads at most the configured bytes/lines per poll, reuses the Phase 1 parser, and creates incidents exactly like an upload (generated stored file, `detected`). Duplicates are prevented by a unique persisted fingerprint (source + file identity + offset + content hash) in the new `monitoring_events` table, which also records `file_missing`/`read_error`/`rotation_detected`/`truncation_detected`/`duplicate_skipped`. No API accepts a path, log content is never executed, monitored files are never modified, and secrets are redacted before storage/broadcast. Monitoring creates incidents only — start the Supervisor workflow from the dashboard/API as before; approval still never applies or deploys.
+
+WebSocket events (`WS /api/v1/ws/events`): `connection.established` (with recent events), `incident.created`, `incident.status_changed`, `diagnosis.completed`, `patch.proposed`, `verification.completed`, `workflow.progress`, `workflow.approved`, `workflow.rejected`, `monitoring.event_detected`, `monitoring.duplicate_skipped`, `monitoring.status_changed`, `monitoring.error`, `monitoring.rotation_detected`, `monitoring.truncation_detected`. Send `ping`, receive `pong`; the server also pings idle clients. Payloads contain ids/statuses and redacted summaries only. Phase 1–5 has no auth layer, so the socket follows the same posture (localhost CORS origins) — add auth before exposing beyond localhost.
+
+Dashboard APIs compute everything live from the Phase 1–5 tables: `GET /api/v1/dashboard/overview` (totals, open, high-severity, verified fixes, pending approvals, recent activity) and `GET /api/v1/dashboard/analytics` (14-day trend, severity/status/category distributions, verification and approval stats). New tests: `tests/test_monitoring.py`, `tests/test_websocket.py`, `tests/test_dashboard.py`. Full suite: **174 passed, 1 skipped**.
 
 ## Example: upload a log via Swagger UI
 

@@ -33,6 +33,7 @@ from app.models.workflow import (
 from app.routes.diagnoses import _to_response as _diagnosis_response
 from app.routes.patches import _to_response as _patch_response
 from app.routes.verifications import _to_response as _verification_response
+from app.services.event_bus import event_bus
 from app.schemas.incident import IncidentResponse
 from app.schemas.workflow import (
     AgentExecutionResponse,
@@ -162,6 +163,32 @@ def start_workflow(
     except DuplicateActiveWorkflowError as exc:
         raise _conflict(exc) from exc
     workflow = agent.run(db, workflow, incident)
+    event_bus.broadcast_sync(
+        "workflow.progress",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "stage": workflow.stage},
+    )
+    if workflow.diagnosis_id:
+        event_bus.broadcast_sync(
+            "diagnosis.completed",
+            {"incident_id": workflow.incident_id, "diagnosis_id": workflow.diagnosis_id,
+             "workflow_id": workflow.id, "status": "completed"},
+        )
+    if workflow.patch_id:
+        event_bus.broadcast_sync(
+            "patch.proposed",
+            {"incident_id": workflow.incident_id, "patch_id": workflow.patch_id,
+             "workflow_id": workflow.id, "status": "pending_review"},
+        )
+    if workflow.verification_id:
+        verification = db.get(Verification, workflow.verification_id)
+        event_bus.broadcast_sync(
+            "verification.completed",
+            {"verification_id": workflow.verification_id,
+             "patch_id": workflow.patch_id, "incident_id": workflow.incident_id,
+             "workflow_id": workflow.id,
+             "status": verification.status if verification else workflow.status},
+        )
     return _detail(db, workflow)
 
 
@@ -284,6 +311,17 @@ def approve_workflow(
     except WorkflowStateError as exc:
         raise _conflict(exc) from exc
     db.refresh(workflow)
+    event_bus.broadcast_sync(
+        "workflow.approved",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "decision": "approved",
+         "reviewer": payload.reviewer},
+    )
+    event_bus.broadcast_sync(
+        "workflow.progress",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "stage": workflow.stage},
+    )
     return _detail(db, workflow)
 
 
@@ -303,6 +341,17 @@ def reject_workflow(
     except WorkflowStateError as exc:
         raise _conflict(exc) from exc
     db.refresh(workflow)
+    event_bus.broadcast_sync(
+        "workflow.rejected",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "decision": "rejected",
+         "reviewer": payload.reviewer},
+    )
+    event_bus.broadcast_sync(
+        "workflow.progress",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "stage": workflow.stage},
+    )
     return _detail(db, workflow)
 
 
@@ -320,6 +369,11 @@ def cancel_workflow(
     except WorkflowStateError as exc:
         raise _conflict(exc) from exc
     db.refresh(workflow)
+    event_bus.broadcast_sync(
+        "workflow.progress",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "stage": workflow.stage},
+    )
     return _detail(db, workflow)
 
 
@@ -342,4 +396,9 @@ def retry_workflow(
         workflow = get_supervisor_agent().retry(db, workflow, incident)
     except WorkflowStateError as exc:
         raise _conflict(exc) from exc
+    event_bus.broadcast_sync(
+        "workflow.progress",
+        {"workflow_id": workflow.id, "incident_id": workflow.incident_id,
+         "status": workflow.status, "stage": workflow.stage},
+    )
     return _detail(db, workflow)

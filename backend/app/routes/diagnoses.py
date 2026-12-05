@@ -18,6 +18,7 @@ from app.database import get_db
 from app.models.diagnosis import Diagnosis
 from app.models.incident import Incident
 from app.schemas.diagnosis import DiagnosisResponse, EvidenceItem, SourceLocation
+from app.services.event_bus import event_bus
 
 router = APIRouter(prefix="/api/v1/incidents", tags=["diagnoses"])
 
@@ -103,10 +104,23 @@ def diagnose_incident(incident_id: str, db: Session = Depends(get_db)) -> Diagno
         suggested_checks_json=json.dumps(result.suggested_checks),
     )
     db.add(row)
+    previous_status = incident.status
     if incident.status == "detected":
         incident.status = "diagnosed"
     db.commit()
     db.refresh(row)
+    event_bus.broadcast_sync(
+        "diagnosis.completed",
+        {"incident_id": incident.id, "diagnosis_id": row.id,
+         "category": row.category, "error_type": row.error_type,
+         "confidence": row.confidence, "status": row.status},
+    )
+    if incident.status != previous_status:
+        event_bus.broadcast_sync(
+            "incident.status_changed",
+            {"incident_id": incident.id, "status": incident.status,
+             "previous_status": previous_status},
+        )
     return _to_response(row)
 
 

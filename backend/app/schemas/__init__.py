@@ -18,6 +18,14 @@ from app.schemas.incident import (
     IncidentResponse,
     RootResponse,
 )
+from app.schemas.monitoring import (
+    AnalyticsResponse,
+    MonitoringEventResponse,
+    MonitoringStatusResponse,
+    MonitoredSourceResponse,
+    OverviewResponse,
+    PollResponse,
+)
 from app.schemas.workflow import (
     AgentExecutionResponse,
     ApprovalRequest,
@@ -30,6 +38,12 @@ from app.schemas.workflow import (
 )
 
 __all__ = [
+    "AnalyticsResponse",
+    "MonitoringEventResponse",
+    "MonitoringStatusResponse",
+    "MonitoredSourceResponse",
+    "OverviewResponse",
+    "PollResponse",
     "AgentExecutionResponse",
     "ApprovalRequest",
     "ApprovalResponse",

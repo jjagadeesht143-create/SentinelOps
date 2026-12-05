@@ -69,6 +69,18 @@ class Settings(BaseSettings):
     # Approval records a decision only; it never applies or deploys.
     supervisor_max_retries: int = 3
 
+    # Phase 6 — Live log monitoring (explicitly configured files only).
+    # Disabled by default; enabling never scans the filesystem — only the
+    # exact files listed in monitor_log_paths are ever opened, and each
+    # must resolve inside one of monitor_allowed_dirs.
+    monitor_enabled: bool = False
+    monitor_log_paths: str = ""
+    monitor_allowed_dirs: str = ""
+    monitor_poll_interval_seconds: float = 1.0
+    monitor_max_bytes_per_poll: int = 256 * 1024
+    monitor_max_lines_per_poll: int = 1000
+    monitor_max_sources: int = 20
+
     # CORS — React dev servers (Vite 5173, CRA 3000) plus local FastAPI docs
     cors_origins: list[str] = [
         "http://localhost:3000",
@@ -99,6 +111,29 @@ class Settings(BaseSettings):
     @property
     def backend_dir(self) -> Path:
         return BACKEND_DIR
+
+    @property
+    def monitor_source_paths(self) -> list[str]:
+        """Explicitly configured log files (comma-separated setting)."""
+        return [p.strip() for p in self.monitor_log_paths.split(",") if p.strip()]
+
+    @property
+    def monitor_allowed_dir_paths(self) -> list[Path]:
+        """Directories monitored files must resolve inside.
+
+        When unset, only the repository root and the backend directory are
+        allowed — never the whole filesystem.
+        """
+        raw = [p.strip() for p in self.monitor_allowed_dirs.split(",") if p.strip()]
+        if not raw:
+            return [BACKEND_DIR.parent.resolve(), BACKEND_DIR.resolve()]
+        resolved: list[Path] = []
+        for item in raw:
+            path = Path(item)
+            if not path.is_absolute():
+                path = BACKEND_DIR / path
+            resolved.append(path.resolve())
+        return resolved
 
 
 settings = Settings()
