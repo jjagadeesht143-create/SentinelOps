@@ -6,18 +6,15 @@ services:
   - type: web
     name: sentinelops-backend
     env: python
+    plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
-    disk:
-      name: sentinelops-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: PYTHON_VERSION
         value: 3.13.7
       - key: SENTINELOPS_DATABASE_URL
-        value: sqlite:////var/data/sentinelops_deployed.db
+        value: sqlite:////tmp/sentinelops_deployed.db
       # generateValue (not sync: false): Render creates a random secret at
       # first deploy so no key is ever committed; read/rotate it in the
       # Render dashboard. sync: false would instead require manual entry.
