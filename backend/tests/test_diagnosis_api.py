@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.config import settings
 from app.main import app
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "sentinelops-test-key"})  # test key: tests/conftest.py
 
 NAMEERROR_TB = (
     "Traceback (most recent call last):\n"

@@ -243,6 +243,15 @@ function WorkflowPage() {
   );
 }
 
+function DiffView({ diff }) {
+  const cls = (line) => line.startsWith('+') && !line.startsWith('+++') ? 'diff-line diff-add'
+    : line.startsWith('-') && !line.startsWith('---') ? 'diff-line diff-del'
+    : line.startsWith('@@') ? 'diff-line diff-hunk'
+    : line.startsWith('---') || line.startsWith('+++') || line.startsWith('diff ') || line.startsWith('index ') ? 'diff-line diff-meta'
+    : 'diff-line';
+  return <pre className="diff">{diff.split('\n').map((line, i) => <span key={i} className={cls(line)}>{line || ' '}</span>)}</pre>;
+}
+
 function PatchReview() {
   const [workflows, setWorkflows] = useState([]); const [err, setErr] = useState('');
   const [report, setReport] = useState(null); const [reviewer, setReviewer] = useState(''); const [comment, setComment] = useState(''); const [busy, setBusy] = useState(false);
@@ -272,7 +281,7 @@ function PatchReview() {
           <p className="small">File: {report.patch.affected_file || '—'}{report.patch.affected_line ? `:${report.patch.affected_line}` : ''} · Status: {report.patch.status} · Diff available: {report.patch.diff_available ? 'yes' : 'no'}</p>
           <p>{report.patch.change_explanation}</p>
           <p className="small muted">{report.patch.suggested_fix}</p>
-          {report.patch.proposed_diff ? <pre className="diff">{report.patch.proposed_diff}</pre> : <div className="empty">No unified diff — suggestion only, nothing to apply.</div>}
+          {report.patch.proposed_diff ? <DiffView diff={report.patch.proposed_diff} /> : <div className="empty">No unified diff — suggestion only, nothing to apply.</div>}
         </> : <div className="empty">No patch proposal for this workflow yet.</div>}
         {report.verification && <p className="small">Verification: <Chip value={report.verification.status} /> {report.verification.summary}</p>}
         {report.approval ? <p className="small">Decision: <strong>{report.approval.decision}</strong> by {report.approval.reviewer} at {fmt(report.approval.created_at)}</p> : (

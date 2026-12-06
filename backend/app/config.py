@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # SQLite by default; path is resolved relative to backend/
     database_url: str = "sqlite:///./sentinelops.db"
 
+    # Access protection (Option B): GET endpoints stay public, while every
+    # state-changing request (POST/PUT/PATCH/DELETE) must send this key in
+    # the X-API-Key header. Sourced only from SENTINELOPS_API_KEY; never
+    # hardcoded. When unset/blank the guard fails closed with 503 (see
+    # app/main.py) rather than allowing unauthenticated actions.
+    api_key: str | None = None
+
     # Upload handling
     upload_dir: str = "uploads"
     max_upload_size_bytes: int = 2 * 1024 * 1024  # 2 MB

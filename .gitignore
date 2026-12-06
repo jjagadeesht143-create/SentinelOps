@@ -56,3 +56,4 @@ frontend/.npm-cache/
 # Logs
 *.log
 !example*.log
+!demo-assets/*.log

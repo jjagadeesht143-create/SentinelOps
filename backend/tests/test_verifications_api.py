@@ -10,7 +10,7 @@ from app.database import SessionLocal
 from app.main import app
 from app.models.patch import PatchProposal
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "sentinelops-test-key"})  # test key: tests/conftest.py
 
 SYNTAX_TB = (
     "Traceback (most recent call last):\n"

@@ -14,8 +14,11 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
-from fastapi import FastAPI
+import secrets
+
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.database import init_db
@@ -72,6 +75,37 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Access protection (Option B: public read-only, protected actions).
+# GET (and HEAD/OPTIONS/WebSocket) stay public so the dashboard can be
+# viewed without a key. Every state-changing method must present the
+# SENTINELOPS_API_KEY value in the X-API-Key header.
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+@app.middleware("http")
+async def require_api_key_for_state_changing_requests(request: Request, call_next):
+    if request.method.upper() not in _STATE_CHANGING_METHODS:
+        return await call_next(request)
+    expected = settings.api_key
+    # Fail closed: when SENTINELOPS_API_KEY is unset/blank on the server,
+    # protected actions return 503 instead of running unauthenticated.
+    # The 401 response below is identical for a missing and a wrong key so
+    # callers cannot probe whether any particular key guess exists.
+    if expected is None or not expected.strip():
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Protected actions are unavailable."},
+        )
+    provided = request.headers.get("x-api-key")
+    if not provided or not secrets.compare_digest(
+        provided.encode("utf-8"), expected.encode("utf-8")
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Invalid or missing API key."},
+        )
+    return await call_next(request)
 
 app.include_router(health_router)
 app.include_router(incidents_router)

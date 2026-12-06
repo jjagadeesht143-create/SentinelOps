@@ -8,7 +8,7 @@ from app.main import app
 from app.services.event_bus import event_bus
 from app.services.redaction import redact_payload
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "sentinelops-test-key"})  # test key: tests/conftest.py
 
 
 def test_websocket_welcome_and_recent_events():

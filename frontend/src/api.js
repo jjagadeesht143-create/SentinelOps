@@ -1,16 +1,42 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 
+const API_KEY_STORAGE_KEY = 'sentinelops_api_key';
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+// Protected actions need the demo key from sessionStorage only (never
+// localStorage, never a VITE_ build-time value). Prompt once when missing.
+function getDemoApiKey() {
+  let key = sessionStorage.getItem(API_KEY_STORAGE_KEY);
+  if (!key) {
+    key = window.prompt("Enter Demo API Key");
+    if (key && key.trim()) {
+      key = key.trim();
+      sessionStorage.setItem(API_KEY_STORAGE_KEY, key);
+    } else {
+      return null;
+    }
+  }
+  return key;
+}
+
 async function request(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (STATE_CHANGING_METHODS.has(method)) {
+    const key = getDemoApiKey();
+    if (key) headers['X-API-Key'] = key;
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   if (!res.ok) {
     let detail = res.statusText;
     try {
       const body = await res.json();
       detail = body.detail || JSON.stringify(body);
     } catch { /* keep status text */ }
+    if (res.status === 401) {
+      sessionStorage.removeItem(API_KEY_STORAGE_KEY);
+      throw new Error('401: Invalid or missing Demo API Key. The stored key was cleared; run the action again to enter a new key.');
+    }
     throw new Error(`${res.status}: ${detail}`);
   }
   if (res.status === 204) return null;

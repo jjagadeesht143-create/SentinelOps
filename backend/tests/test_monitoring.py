@@ -14,7 +14,7 @@ from app.models.monitoring import MonitoringEvent
 from app.services.log_monitor import log_monitor, validate_monitor_path
 from app.services.redaction import redact_text
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "sentinelops-test-key"})  # test key: tests/conftest.py
 
 TRACEBACK = (
     "Traceback (most recent call last):\n"
